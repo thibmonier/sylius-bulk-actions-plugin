@@ -14,6 +14,7 @@ use Sylius\Component\Core\Model\ShipmentInterface;
 use Sylius\Component\Core\Model\ShippingMethodInterface;
 use Sylius\Component\Core\Model\ShopUserInterface;
 use Sylius\Component\Core\OrderPaymentStates;
+use Sylius\Component\Core\OrderShippingStates;
 use Sylius\Component\Payment\PaymentTransitions;
 use Sylius\Resource\Factory\FactoryInterface;
 
@@ -181,12 +182,19 @@ trait FixtureDataTrait
             ->getQuery()
             ->getResult()
         ;
-        // A new placed order may come with its own ready shipment (when a shipping method covers its country).
-        $order = $orders[0] ?? $this->createPlacedOrder();
-        if (!$order->getShipments()->isEmpty()) {
+        if ([] === $orders) {
+            // The new placed order comes with a ready shipment.
+            $this->createPlacedOrder();
+
             return;
         }
-        $method = $entityManager->getRepository(ShippingMethodInterface::class)->findOneBy([], ['id' => 'ASC']);
+        $this->addReadyShipment($orders[0]);
+        $entityManager->flush();
+    }
+
+    private function addReadyShipment(OrderInterface $order): void
+    {
+        $method = $this->fixtureManager()->getRepository(ShippingMethodInterface::class)->findOneBy([], ['id' => 'ASC']);
         self::assertNotNull($method, 'No shipping method.');
 
         /** @var FactoryInterface<ShipmentInterface> $shipmentFactory */
@@ -198,7 +206,6 @@ trait FixtureDataTrait
             $shipment->addUnit($unit);
         }
         $order->addShipment($shipment);
-        $entityManager->flush();
     }
 
     /** @return list<CustomerInterface> */
@@ -260,6 +267,11 @@ trait FixtureDataTrait
         $orderFactory = self::getContainer()->get('sylius.fixture.example_factory.order');
         $order = $orderFactory->create();
         $this->fixtureManager()->persist($order);
+        // Without a shipping method for its country the order has no shipment and a paid one would be fulfilled.
+        if ($order->getShipments()->isEmpty()) {
+            $this->addReadyShipment($order);
+            $order->setShippingState(OrderShippingStates::STATE_READY);
+        }
         if ($paid) {
             /** @var StateMachineInterface $stateMachine */
             $stateMachine = self::getContainer()->get('sylius_abstraction.state_machine');
