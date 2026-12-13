@@ -268,8 +268,29 @@ trait FixtureDataTrait
             }
         }
         $this->fixtureManager()->flush();
+        $this->assertCreatedOrder($order, $paid);
 
         return $order;
+    }
+
+    private function assertCreatedOrder(OrderInterface $order, bool $paid): void
+    {
+        $payments = [];
+        foreach ($order->getPayments() as $payment) {
+            $payments[] = sprintf('%s:%d', $payment->getState(), $payment->getAmount());
+        }
+        $description = sprintf(
+            'created order: state %s, payment state %s, shipping state %s, checkout state %s, total %d, payments [%s], shipments %d',
+            $order->getState(),
+            $order->getPaymentState(),
+            $order->getShippingState(),
+            $order->getCheckoutState(),
+            $order->getTotal(),
+            implode(', ', $payments),
+            $order->getShipments()->count(),
+        );
+        self::assertSame(OrderInterface::STATE_NEW, $order->getState(), $description);
+        self::assertSame($paid ? OrderPaymentStates::STATE_PAID : OrderPaymentStates::STATE_AWAITING_PAYMENT, $order->getPaymentState(), $description);
     }
 
     private function fixtureManager(): EntityManagerInterface
