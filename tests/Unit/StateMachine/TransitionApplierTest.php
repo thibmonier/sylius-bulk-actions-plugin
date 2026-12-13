@@ -32,7 +32,7 @@ final class TransitionApplierTest extends TestCase
         $stateMachine->expects(self::never())->method('apply');
 
         $result = (new TransitionApplier($stateMachine, new RecordingResourceEventDispatcher('sylius.resource.payment.cannot_be_completed')))
-            ->apply(new Shipment(), 'sylius_shipment', 'ship', 'sylius.shipment', 'ship', static fn () => self::fail('Not called'));
+            ->apply(new Shipment(), 'sylius_shipment', 'ship', 'sylius.shipment', 'ship', static fn (): never => self::fail('Not called'));
 
         self::assertTrue($result->isSkipped());
         self::assertSame('sylius.resource.payment.cannot_be_completed', $result->getReason());
