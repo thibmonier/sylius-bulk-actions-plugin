@@ -62,7 +62,8 @@ final class FixtureDataTest extends KernelTestCase
 
     public function testReadyShipmentsAreCreatedWhenNoneIsLeftAndReusedAfterwards(): void
     {
-        $this->updateAll(ShipmentInterface::class, 'state', ShipmentInterface::STATE_SHIPPED);
+        // No placed order is left: neither a ready shipment, nor an order without shipment to add one to.
+        $this->updateAll(OrderInterface::class, 'state', OrderInterface::STATE_CANCELLED);
 
         $shipments = $this->readyShipments(2);
 
@@ -75,7 +76,8 @@ final class FixtureDataTest extends KernelTestCase
 
     public function testReadyShipmentsOfDistinctOrdersAreCreatedWhenNoneIsLeftAndReusedAfterwards(): void
     {
-        $this->updateAll(ShipmentInterface::class, 'state', ShipmentInterface::STATE_SHIPPED);
+        // No placed order is left: neither a ready shipment, nor an order without shipment to add one to.
+        $this->updateAll(OrderInterface::class, 'state', OrderInterface::STATE_CANCELLED);
 
         $shipments = $this->readyShipmentsOfDistinctOrders(2);
 
