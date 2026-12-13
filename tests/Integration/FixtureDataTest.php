@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Tmonier\SyliusBulkActionsPlugin\Integration;
 
+use Sylius\Component\Addressing\Model\Scope;
+use Sylius\Component\Addressing\Model\ZoneInterface;
 use Sylius\Component\Core\Model\CustomerInterface;
 use Sylius\Component\Core\Model\OrderInterface;
 use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Core\Model\ShipmentInterface;
+use Sylius\Component\Core\Model\ShippingMethodInterface;
 use Sylius\Component\Core\Model\ShopUserInterface;
+use Sylius\Component\Core\OrderPaymentStates;
+use Sylius\Resource\Factory\FactoryInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Tests\Tmonier\SyliusBulkActionsPlugin\Functional\FixtureDataTrait;
 
@@ -113,10 +118,38 @@ final class FixtureDataTest extends KernelTestCase
         self::assertSame($wanted, $this->rowCount(CustomerInterface::class), 'No duplicate customer.');
     }
 
+    public function testAPaidOrderStaysPlacedWhenNoShippingMethodCoversItsCountry(): void
+    {
+        $this->updateAll(OrderInterface::class, 'paymentState', OrderPaymentStates::STATE_AWAITING_PAYMENT);
+        $this->removeTheZoneOfTheShippingMethods();
+
+        [$order] = $this->newOrders(1, OrderPaymentStates::STATE_PAID);
+
+        self::assertSame(OrderInterface::STATE_NEW, $order->getState(), 'An order paid without shipment would be fulfilled.');
+        self::assertSame(OrderPaymentStates::STATE_PAID, $order->getPaymentState());
+        self::assertNotSame([], $order->getShipments()->toArray(), 'The order has a ready shipment.');
+    }
+
     /** @param class-string $class */
     private function updateAll(string $class, string $field, string $value): void
     {
         $this->fixtureManager()->createQuery(sprintf('UPDATE %s e SET e.%s = :value', $class, $field))->setParameter('value', $value)->execute();
+        $this->fixtureManager()->clear();
+    }
+
+    /** The random fixtures give each shipping method a random zone; here none covers any country. */
+    private function removeTheZoneOfTheShippingMethods(): void
+    {
+        /** @var FactoryInterface<ZoneInterface> $zoneFactory */
+        $zoneFactory = self::getContainer()->get('sylius.factory.zone');
+        $zone = $zoneFactory->createNew();
+        $zone->setCode('NOWHERE');
+        $zone->setName('Nowhere');
+        $zone->setType(ZoneInterface::TYPE_COUNTRY);
+        $zone->setScope(Scope::ALL);
+        $this->fixtureManager()->persist($zone);
+        $this->fixtureManager()->flush();
+        $this->fixtureManager()->createQuery(sprintf('UPDATE %s m SET m.zone = :zone', ShippingMethodInterface::class))->setParameter('zone', $zone)->execute();
         $this->fixtureManager()->clear();
     }
 
