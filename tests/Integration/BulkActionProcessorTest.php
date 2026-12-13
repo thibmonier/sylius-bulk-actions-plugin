@@ -13,6 +13,7 @@ use Sylius\Component\Core\OrderShippingStates;
 use Sylius\Resource\Symfony\EventDispatcher\GenericEvent;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Tests\Tmonier\SyliusBulkActionsPlugin\Functional\FixtureDataTrait;
 use Tmonier\SyliusBulkActionsPlugin\Action\BulkActionInterface;
 use Tmonier\SyliusBulkActionsPlugin\Action\BulkActionResult;
 use Tmonier\SyliusBulkActionsPlugin\Action\Shipment\ShipShipmentAction;
@@ -27,6 +28,8 @@ use Tmonier\SyliusBulkActionsPlugin\Registry\BulkActionRegistryInterface;
  */
 final class BulkActionProcessorTest extends KernelTestCase
 {
+    use FixtureDataTrait;
+
     protected function setUp(): void
     {
         self::bootKernel();
@@ -43,10 +46,10 @@ final class BulkActionProcessorTest extends KernelTestCase
 
     public function testCancellingAnOrderRunsTheOrderWorkflowAndItsCallbacks(): void
     {
-        $order = $this->findOne(OrderInterface::class, [
-            'state' => OrderInterface::STATE_NEW,
-            'shippingState' => OrderShippingStates::STATE_READY,
-        ]);
+        $order = $this->readyShipments(1)[0]->getOrder();
+        self::assertInstanceOf(OrderInterface::class, $order);
+        $order->setShippingState(OrderShippingStates::STATE_READY);
+        $this->entityManager()->flush();
         $newPaymentIds = [];
         foreach ($order->getPayments() as $payment) {
             if (PaymentInterface::STATE_NEW === $payment->getState()) {
@@ -72,7 +75,7 @@ final class BulkActionProcessorTest extends KernelTestCase
 
     public function testCompletingAPaymentPaysTheOrderAndRunsTheResourceEvents(): void
     {
-        $payment = $this->findOne(PaymentInterface::class, ['state' => PaymentInterface::STATE_NEW]);
+        $payment = $this->newPayment();
         $events = $this->listen(['sylius.payment.pre_complete', 'workflow.sylius_payment.completed.complete', 'sylius.payment.post_complete']);
 
         $report = $this->processor()->process($this->action('payment_complete'), [$this->idOf($payment)]);
@@ -86,7 +89,7 @@ final class BulkActionProcessorTest extends KernelTestCase
 
     public function testAStoppedPreEventSkipsTheItem(): void
     {
-        $payment = $this->findOne(PaymentInterface::class, ['state' => PaymentInterface::STATE_NEW]);
+        $payment = $this->newPayment();
         $this->dispatcher()->addListener('sylius.payment.pre_complete', static function (GenericEvent $event): void {
             $event->stop('sylius.resource.payment.cannot_be_completed');
         });
@@ -101,7 +104,7 @@ final class BulkActionProcessorTest extends KernelTestCase
 
     public function testShippingSetsTheTrackingCodeAndSendsTheConfirmationEmailAfterTheFlush(): void
     {
-        $shipment = $this->findOne(ShipmentInterface::class, ['state' => ShipmentInterface::STATE_READY]);
+        $shipment = $this->readyShipments(1)[0];
         $flushedBeforeEmail = null;
         $this->dispatcher()->addListener('sylius.shipment.post_ship', function () use ($shipment, &$flushedBeforeEmail): void {
             $state = $this->entityManager()->getConnection()->fetchOne('SELECT state FROM sylius_shipment WHERE id = ?', [$shipment->getId()]);
@@ -193,24 +196,6 @@ final class BulkActionProcessorTest extends KernelTestCase
         $this->expectException(TooManyItemsException::class);
 
         $this->processor()->process($this->action('product_disable'), range(1, $this->processor()->getMaxItems() + 1));
-    }
-
-    /**
-     * @template T of object
-     *
-     * @param class-string<T> $class
-     * @param array<string, mixed> $criteria
-     *
-     * @return T
-     */
-    private function findOne(string $class, array $criteria): object
-    {
-        $item = $this->entityManager()->getRepository($class)->findOneBy($criteria, ['id' => 'ASC']);
-        if (null === $item) {
-            self::markTestSkipped(sprintf('The random fixtures contain no %s matching %s.', $class, json_encode($criteria)));
-        }
-
-        return $item;
     }
 
     /**

@@ -12,6 +12,7 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 final class AdminCustomerBulkActionsTest extends WebTestCase
 {
     use BulkActionsTestTrait;
+    use FixtureDataTrait;
 
     protected function setUp(): void
     {
@@ -109,28 +110,6 @@ final class AdminCustomerBulkActionsTest extends WebTestCase
         $this->entityManager()->flush();
 
         return $customer;
-    }
-
-    /** @return list<CustomerInterface> */
-    private function customers(int $count, bool $withAccount = false): array
-    {
-        $queryBuilder = $this->entityManager()->createQueryBuilder()
-            ->select('c')
-            ->from(CustomerInterface::class, 'c')
-            ->orderBy('c.id', 'ASC')
-            ->setMaxResults($count)
-        ;
-        if ($withAccount) {
-            $queryBuilder->innerJoin('c.user', 'u');
-        }
-
-        /** @var list<CustomerInterface> $customers */
-        $customers = $queryBuilder->getQuery()->getResult();
-        if (count($customers) < $count) {
-            self::markTestSkipped('The random fixtures do not contain the customers this test needs.');
-        }
-
-        return $customers;
     }
 
     private function reload(CustomerInterface $customer): CustomerInterface

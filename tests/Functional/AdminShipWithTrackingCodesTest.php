@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Tmonier\SyliusBulkActionsPlugin\Functional;
 
-use Sylius\Component\Core\Model\OrderInterface;
 use Sylius\Component\Core\Model\ShipmentInterface;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class AdminShipWithTrackingCodesTest extends WebTestCase
 {
     use BulkActionsTestTrait;
+    use FixtureDataTrait;
 
     protected function setUp(): void
     {
@@ -65,33 +65,5 @@ final class AdminShipWithTrackingCodesTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(422);
         self::assertSame(['No valid line "order number;tracking code" found.'], $this->flashes($crawler));
-    }
-
-    /** @return list<ShipmentInterface> */
-    private function readyShipmentsOfDistinctOrders(int $count): array
-    {
-        /** @var list<ShipmentInterface> $candidates */
-        $candidates = $this->entityManager()->createQueryBuilder()
-            ->select('s')
-            ->from(ShipmentInterface::class, 's')
-            ->innerJoin('s.order', 'o')
-            ->andWhere('s.state = :state')
-            ->andWhere('o.state = :orderState')
-            ->setParameter('state', ShipmentInterface::STATE_READY)
-            ->setParameter('orderState', OrderInterface::STATE_NEW)
-            ->orderBy('s.id', 'ASC')
-            ->getQuery()
-            ->getResult()
-        ;
-
-        $shipments = [];
-        foreach ($candidates as $shipment) {
-            $shipments[(string) $shipment->getOrder()?->getNumber()] ??= $shipment;
-        }
-        if (count($shipments) < $count) {
-            self::markTestSkipped('The random fixtures do not contain enough orders ready to ship.');
-        }
-
-        return array_slice(array_values($shipments), 0, $count);
     }
 }
