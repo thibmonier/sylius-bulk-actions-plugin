@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace Tests\Tmonier\SyliusBulkActionsPlugin\Functional;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Sylius\Abstraction\StateMachine\StateMachineInterface;
+use Sylius\Bundle\CoreBundle\Fixture\Factory\OrderExampleFactory;
 use Sylius\Component\Core\Model\CustomerInterface;
 use Sylius\Component\Core\Model\OrderInterface;
 use Sylius\Component\Core\Model\PaymentInterface;
 use Sylius\Component\Core\Model\ShipmentInterface;
 use Sylius\Component\Core\Model\ShippingMethodInterface;
+use Sylius\Component\Core\Model\ShopUserInterface;
+use Sylius\Component\Core\OrderPaymentStates;
+use Sylius\Component\Payment\PaymentTransitions;
 use Sylius\Resource\Factory\FactoryInterface;
 
 /**
@@ -26,6 +31,23 @@ trait FixtureDataTrait
      * @return list<OrderInterface>
      */
     private function newOrders(int $count, ?string $paymentState = null, array $excludedIds = []): array
+    {
+        $orders = $this->findNewOrders($count, $paymentState, $excludedIds);
+        for ($missing = $count - count($orders); $missing > 0; --$missing) {
+            $this->createPlacedOrder(OrderPaymentStates::STATE_PAID === $paymentState);
+        }
+        $orders = $this->findNewOrders($count, $paymentState, $excludedIds);
+        self::assertGreaterThanOrEqual($count, count($orders), 'Not enough placed orders.');
+
+        return $orders;
+    }
+
+    /**
+     * @param list<int> $excludedIds
+     *
+     * @return list<OrderInterface>
+     */
+    private function findNewOrders(int $count, ?string $paymentState, array $excludedIds): array
     {
         $queryBuilder = $this->fixtureManager()->createQueryBuilder()
             ->select('o')
@@ -44,12 +66,23 @@ trait FixtureDataTrait
 
         /** @var list<OrderInterface> $orders */
         $orders = $queryBuilder->getQuery()->getResult();
-        self::assertGreaterThanOrEqual($count, count($orders), 'Not enough placed orders.');
 
         return $orders;
     }
 
     private function newPayment(): PaymentInterface
+    {
+        $payment = $this->findNewPayment();
+        if (null === $payment) {
+            $this->createPlacedOrder();
+            $payment = $this->findNewPayment();
+        }
+        self::assertNotNull($payment, 'No payment awaiting completion.');
+
+        return $payment;
+    }
+
+    private function findNewPayment(): ?PaymentInterface
     {
         /** @var PaymentInterface|null $payment */
         $payment = $this->fixtureManager()->createQueryBuilder()
@@ -65,7 +98,6 @@ trait FixtureDataTrait
             ->getQuery()
             ->getOneOrNullResult()
         ;
-        self::assertNotNull($payment, 'No payment awaiting completion.');
 
         return $payment;
     }
@@ -79,10 +111,11 @@ trait FixtureDataTrait
     private function readyShipments(int $count): array
     {
         $shipments = $this->findReadyShipments($count);
-        while (count($shipments) < $count) {
+        for ($missing = $count - count($shipments); $missing > 0; --$missing) {
             $this->createReadyShipment();
-            $shipments = $this->findReadyShipments($count);
         }
+        $shipments = $this->findReadyShipments($count);
+        self::assertCount($count, $shipments, 'Not enough ready shipments.');
 
         return $shipments;
     }
@@ -91,10 +124,11 @@ trait FixtureDataTrait
     private function readyShipmentsOfDistinctOrders(int $count): array
     {
         $shipments = $this->distinctOrderShipments();
-        while (count($shipments) < $count) {
+        for ($missing = $count - count($shipments); $missing > 0; --$missing) {
             $this->createReadyShipment();
-            $shipments = $this->distinctOrderShipments();
         }
+        $shipments = $this->distinctOrderShipments();
+        self::assertGreaterThanOrEqual($count, count($shipments), 'Not enough orders ready to ship.');
 
         return array_slice(array_values($shipments), 0, $count);
     }
@@ -147,7 +181,11 @@ trait FixtureDataTrait
             ->getQuery()
             ->getResult()
         ;
-        self::assertNotSame([], $orders, 'No placed order without shipment.');
+        // A new placed order may come with its own ready shipment (when a shipping method covers its country).
+        $order = $orders[0] ?? $this->createPlacedOrder();
+        if (!$order->getShipments()->isEmpty()) {
+            return;
+        }
         $method = $entityManager->getRepository(ShippingMethodInterface::class)->findOneBy([], ['id' => 'ASC']);
         self::assertNotNull($method, 'No shipping method.');
 
@@ -156,15 +194,28 @@ trait FixtureDataTrait
         $shipment = $shipmentFactory->createNew();
         $shipment->setMethod($method);
         $shipment->setState(ShipmentInterface::STATE_READY);
-        foreach ($orders[0]->getItemUnits() as $unit) {
+        foreach ($order->getItemUnits() as $unit) {
             $shipment->addUnit($unit);
         }
-        $orders[0]->addShipment($shipment);
+        $order->addShipment($shipment);
         $entityManager->flush();
     }
 
     /** @return list<CustomerInterface> */
     private function customers(int $count, bool $withAccount = false): array
+    {
+        $customers = $this->findCustomers($count, $withAccount);
+        for ($missing = $count - count($customers); $missing > 0; --$missing) {
+            $this->createCustomer($withAccount);
+        }
+        $customers = $this->findCustomers($count, $withAccount);
+        self::assertGreaterThanOrEqual($count, count($customers), 'Not enough customers.');
+
+        return $customers;
+    }
+
+    /** @return list<CustomerInterface> */
+    private function findCustomers(int $count, bool $withAccount): array
     {
         $queryBuilder = $this->fixtureManager()->createQueryBuilder()
             ->select('c')
@@ -178,9 +229,47 @@ trait FixtureDataTrait
 
         /** @var list<CustomerInterface> $customers */
         $customers = $queryBuilder->getQuery()->getResult();
-        self::assertGreaterThanOrEqual($count, count($customers), 'Not enough customers.');
 
         return $customers;
+    }
+
+    private function createCustomer(bool $withAccount): void
+    {
+        $email = sprintf('fixture.%s@example.com', bin2hex(random_bytes(6)));
+        /** @var FactoryInterface<CustomerInterface> $customerFactory */
+        $customerFactory = self::getContainer()->get('sylius.factory.customer');
+        $customer = $customerFactory->createNew();
+        $customer->setEmail($email);
+        if ($withAccount) {
+            /** @var FactoryInterface<ShopUserInterface> $userFactory */
+            $userFactory = self::getContainer()->get('sylius.factory.shop_user');
+            $user = $userFactory->createNew();
+            $user->setUsername($email);
+            $user->setPlainPassword('fixture-password');
+            $user->setEnabled(true);
+            $customer->setUser($user);
+        }
+        $this->fixtureManager()->persist($customer);
+        $this->fixtureManager()->flush();
+    }
+
+    /** The way the Sylius fixtures create an order, with a random customer and country: placed, payment awaiting completion. */
+    private function createPlacedOrder(bool $paid = false): OrderInterface
+    {
+        /** @var OrderExampleFactory $orderFactory */
+        $orderFactory = self::getContainer()->get('sylius.fixture.example_factory.order');
+        $order = $orderFactory->create();
+        $this->fixtureManager()->persist($order);
+        if ($paid) {
+            /** @var StateMachineInterface $stateMachine */
+            $stateMachine = self::getContainer()->get('sylius_abstraction.state_machine');
+            foreach ($order->getPayments() as $payment) {
+                $stateMachine->apply($payment, PaymentTransitions::GRAPH, PaymentTransitions::TRANSITION_COMPLETE);
+            }
+        }
+        $this->fixtureManager()->flush();
+
+        return $order;
     }
 
     private function fixtureManager(): EntityManagerInterface
